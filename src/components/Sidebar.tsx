@@ -111,8 +111,8 @@ export function Sidebar() {
           {/* Navigation */}
           <nav className="space-y-0.5">
             <p className={`text-[9px] text-slate-500 font-black uppercase tracking-widest mb-1.5 ${collapsed?'lg:hidden':''}`}>Навігація</p>
-            {nav('today','Мій день',Sun)}
             {nav('calendar','Календар',Calendar)}
+            {nav('today','Мій день',Sun)}
             {nav('board','Дошка',Columns)}
             {nav('tasks','Мої завдання',CheckSquare)}
             {nav('stats','Статистика',BarChart2)}

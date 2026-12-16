@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { InProgressIcon } from '../components/InProgressIcon';
+import { PriorityDot } from '../components/PriorityDot';
 import { ChevronLeft, ChevronRight, Upload, Plus, Repeat, CheckCircle2, Circle } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
 
@@ -108,6 +109,7 @@ function MonthTaskDot({ task, dayTs, isSelected, onSelect }: {
       >
         {isIP && <InProgressIcon className="w-3 h-3"/>}
         {task.recurring && <Repeat className="w-2.5 h-2.5 shrink-0 opacity-70"/>}
+        <PriorityDot priority={task.priority} onPill={!isSelected} className={isDone ? 'opacity-50' : ''}/>
         <span className={`truncate min-w-0 flex-1 ${isDone ? 'line-through' : ''}`}>{task.title}</span>
         {byStatus && !isSelected && <ProjectChip task={task} faded={isDone}/>}
       </div>
@@ -170,6 +172,7 @@ function WeekTaskCard({ task }: { task:Task }) {
           {isDone?<CheckCircle2 className="w-4 h-4 text-emerald-500"/>:isIP?<InProgressIcon className="w-4 h-4 text-progress-600 dark:text-progress-400"/>:<Circle className="w-4 h-4 text-slate-300"/>}
         </button>
         <div className={`w-2 h-2 rounded-full shrink-0 ${DOT[task.tagColor]||'bg-slate-400'}`}/>
+        <PriorityDot priority={task.priority} size="xs"/>
         <p className={`text-[13px] sm:text-xs font-medium flex-1 truncate ${isDone?'line-through text-slate-400':isIP?'text-progress-800':'text-slate-700 dark:text-slate-200'}`}>{task.title}</p>
         {task.recurring&&<Repeat className="w-2.5 h-2.5 text-slate-300 shrink-0"/>}
       </div>
@@ -220,7 +223,7 @@ function DayView({ day, onPrev, onNext }: { day:Date; onPrev:()=>void; onNext:()
               {t.recurring&&<Repeat className="w-3 h-3 opacity-50"/>}
               <button onClick={()=>{setEditingTask(t);setTaskModalOpen(true);}} className="text-[10px] opacity-50 hover:opacity-100 ml-auto font-bold">редаг.</button>
             </div>
-            <p className={`text-sm font-semibold ${t.status==='done'?'line-through':''}`}>{t.title}</p>
+            <p className={`text-sm font-semibold flex items-center gap-1.5 ${t.status==='done'?'line-through':''}`}><PriorityDot priority={t.priority}/>{t.title}</p>
             <p className="text-[10px] opacity-60 font-bold mt-0.5">{t.project}</p>
             {t.subtasks&&t.subtasks.length>0&&(
               <p className="text-[10px] opacity-60 mt-1">✓ {t.subtasks.filter(s=>s.done).length}/{t.subtasks.length}</p>
@@ -307,7 +310,7 @@ export function TimelineView({ day, onPrev, onNext }: { day: Date; onPrev: ()=>v
                 className="flex items-center gap-3 py-2.5 border-b border-slate-200 dark:border-slate-700 last:border-0 cursor-pointer">
                 <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${COLOR_DOT[t.tagColor]||'bg-slate-400'}`}/>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[13px] font-semibold text-slate-800 dark:text-white line-clamp-2">{t.title}</p>
+                  <p className="text-[13px] font-semibold text-slate-800 dark:text-white line-clamp-2"><PriorityDot priority={t.priority} className="mr-1.5 align-middle"/>{t.title}</p>
                   <p className="text-xs text-slate-400">{t.project}</p>
                 </div>
               </div>
@@ -325,7 +328,7 @@ export function TimelineView({ day, onPrev, onNext }: { day: Date; onPrev: ()=>v
                   <span className="text-xs font-bold text-slate-400 w-10 shrink-0 pt-0.5 tabular-nums">{t.time}</span>
                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1 ${COLOR_DOT[t.tagColor]||'bg-slate-400'}`}/>
                   <div className="flex-1 min-w-0">
-                    <p className={`text-[13px] font-semibold line-clamp-2 ${isDone ? 'line-through text-slate-400' : 'text-slate-800 dark:text-white'}`}>{t.title}</p>
+                    <p className={`text-[13px] font-semibold line-clamp-2 ${isDone ? 'line-through text-slate-400' : 'text-slate-800 dark:text-white'}`}><PriorityDot priority={t.priority} className="mr-1.5 align-middle"/>{t.title}</p>
                     <p className="text-xs text-slate-400">{t.project}</p>
                   </div>
                 </div>
@@ -350,7 +353,7 @@ export function TimelineView({ day, onPrev, onNext }: { day: Date; onPrev: ()=>v
               <div key={t.id}
                 onClick={() => { setEditingTask(t); setTaskModalOpen(true); }}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer border-l-[3px] inline-flex items-center gap-1 ${t.status === 'in_progress' ? IP_TL : byStatus ? (isDoneTL(t) ? DONE_TL : PLANNED_TL) : (TL_COLORS[t.tagColor] || TL_COLORS.slate)}`}>
-                {t.status === 'in_progress' && <InProgressIcon className="w-3 h-3"/>}{t.title}
+                {t.status === 'in_progress' && <InProgressIcon className="w-3 h-3"/>}<PriorityDot priority={t.priority} size="xs"/>{t.title}
               </div>
             ))}
           </div>
@@ -394,7 +397,7 @@ export function TimelineView({ day, onPrev, onNext }: { day: Date; onPrev: ()=>v
                   className={`absolute rounded-lg border-l-[3px] px-2.5 py-1.5 cursor-pointer hover:brightness-95 transition-all shadow-sm ${isIP ? IP_TL : colCls} ${isDone ? 'opacity-50' : ''}`}
                   style={{top:`${top}px`, minHeight:'44px', zIndex:1, left:leftPx, right:rightPx}}>
                   <p className={`text-xs font-bold leading-tight flex items-center gap-1 ${isDone ? 'line-through' : ''}`}>
-                    {isIP && <InProgressIcon className="w-3 h-3"/>}{t.title}
+                    {isIP && <InProgressIcon className="w-3 h-3"/>}<PriorityDot priority={t.priority} size="xs"/>{t.title}
                   </p>
                   <p className="text-[10px] font-medium mt-0.5 flex items-center gap-1 min-w-0">
                     <span className="opacity-60">{t.time} ·</span>

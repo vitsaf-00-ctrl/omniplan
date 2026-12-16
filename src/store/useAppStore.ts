@@ -81,9 +81,19 @@ interface AppState {
   setSearchOpen: (v: boolean) => void;
 }
 
+/** Desktop layout (sidebar visible, Tailwind `lg`) starts on the calendar; phones and small tablets on "Мій день". */
+export const DESKTOP_QUERY = '(min-width: 1024px)';
+export function homeView(): ActiveView {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia?.(DESKTOP_QUERY).matches ? 'calendar' : 'today';
+  } catch {
+    return 'today';
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   user: null, isAuthLoaded: false, isMobileMenuOpen: false,
-  activeView: 'today', theme: initialTheme, taskColorMode: loadColorMode(),
+  activeView: homeView(), theme: initialTheme, taskColorMode: loadColorMode(),
   isTaskModalOpen: false, editingTask: null, selectedDate: undefined,
   clipboardTaskId: null, clipboardMode: null, focusTaskId: null, selectedTaskId: null,
   confirmDialog: null, searchOpen: false,

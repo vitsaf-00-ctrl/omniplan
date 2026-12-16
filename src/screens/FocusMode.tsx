@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Play, Pause, RotateCcw, Check, Headphones, Trophy, Target, ArrowLeft } from 'lucide-react';
-import { useAppStore } from '../store/useAppStore';
+import { homeView, useAppStore } from '../store/useAppStore';
 import { useTaskStore, Task } from '../store/useTaskStore';
 
 const CONFETTI_COLORS = ['#6366f1','#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6','#ec4899','#f97316'];
@@ -160,7 +160,7 @@ export function FocusMode() {
   // BUG-02: ESC closes focus mode
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setFocusTaskId(null); setActiveView('today'); }
+      if (e.key === 'Escape') { setFocusTaskId(null); setActiveView(homeView()); }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
@@ -204,7 +204,7 @@ export function FocusMode() {
     return (
       <TaskPicker
         onSelect={id => setSelectedId(id)}
-        onClose={() => { setFocusTaskId(null); setActiveView('today'); }}
+        onClose={() => { setFocusTaskId(null); setActiveView(homeView()); }}
       />
     );
   }
@@ -214,7 +214,7 @@ export function FocusMode() {
       <SessionReport
         sessionTime={timeLeft}
         task={activeTask}
-        onBack={() => { setFocusTaskId(null); setActiveView('today'); }}
+        onBack={() => { setFocusTaskId(null); setActiveView(homeView()); }}
         onNew={handleNewSession}
       />
     );
@@ -224,7 +224,7 @@ export function FocusMode() {
     <div className="fixed inset-0 z-[300] flex flex-col" style={{ background: '#0F0F0F' }}>
       {/* Exit */}
       <div className="absolute top-4 left-4 z-10">
-        <button onClick={() => { setFocusTaskId(null); setActiveView('today'); }}
+        <button onClick={() => { setFocusTaskId(null); setActiveView(homeView()); }}
           className="flex items-center gap-2 text-slate-500 hover:text-white transition-colors text-sm font-semibold">
           <X className="w-4 h-4"/> Exit Focus
         </button>
