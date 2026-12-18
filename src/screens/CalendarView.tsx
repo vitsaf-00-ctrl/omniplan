@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { InProgressIcon } from '../components/InProgressIcon';
 import { PriorityDot } from '../components/PriorityDot';
-import { ChevronLeft, ChevronRight, Upload, Plus, Repeat, CheckCircle2, Circle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload, Plus, Repeat, CheckCircle2, Circle, ListChecks } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
 
 import { format, startOfWeek, addDays, isSameDay, startOfMonth, endOfMonth, eachDayOfInterval, endOfWeek, isSameMonth, addMonths } from 'date-fns';
@@ -73,6 +73,27 @@ function ProjectChip({ task, faded }: { task: Task; faded?: boolean }) {
   );
 }
 
+/** Subtask progress of a task, or null when it has none. */
+function subtaskProgress(task: Task): { done: number; total: number; pct: number } | null {
+  const total = task.subtasks?.length ?? 0;
+  if (!total) return null;
+  const done = task.subtasks!.filter(s => s.done).length;
+  return { done, total, pct: Math.round((done / total) * 100) };
+}
+
+/** "3/8" subtask counter: neutral at 0, amber while in progress, green when all are done. */
+function SubtaskChip({ done, total, faded }: { done: number; total: number; faded?: boolean }) {
+  const cls = faded ? 'bg-white/60 text-slate-500'
+    : done === total ? 'bg-emerald-500 text-white'
+    : done === 0 ? 'bg-white/90 text-slate-600'
+    : 'bg-white/90 text-amber-700';
+  return (
+    <span title={`Підзадачі: виконано ${done} з ${total}`}
+      className={`shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-[9px] font-bold leading-[14px] tabular-nums ${cls}`}>
+      <ListChecks className="w-2.5 h-2.5"/>{done}/{total}
+    </span>
+  );
+}
 
 function MonthTaskDot({ task, dayTs, isSelected, onSelect }: {
   task: Task; dayTs: number; isSelected: boolean; onSelect: (x: number, y: number, yBottom: number) => void;
@@ -81,6 +102,8 @@ function MonthTaskDot({ task, dayTs, isSelected, onSelect }: {
   const byStatus = useAppStore(s => s.taskColorMode) === 'status';
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const isDone = task.status === 'done', isIP = task.status === 'in_progress';
+  const sub = subtaskProgress(task);
+  const showFill = !!sub && sub.pct > 0 && !isDone && !isSelected;
   const base = byStatus ? PLANNED_PILL : (PILL_COLORS[task.tagColor] || PILL_COLORS.slate);
   const pill = isDone ? PILL_DONE : isIP ? IP_PILL : base;
   const dotCls = isDone ? 'bg-slate-300 opacity-60'
@@ -104,13 +127,19 @@ function MonthTaskDot({ task, dayTs, isSelected, onSelect }: {
       {/* Desktop: full pill with truncated title */}
       <div draggable onDragStart={handleDrag} onDoubleClick={handleDbl}
         onClick={handleClick} onContextMenu={handleCtx} title={task.title}
-        className={`hidden sm:flex px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer select-none items-center gap-1 transition-all min-w-0
+        className={`hidden sm:flex relative isolate overflow-hidden px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer select-none items-center gap-1 transition-all min-w-0
           ${isSelected ? 'ring-4 ring-indigo-600 shadow-lg bg-indigo-100 text-indigo-900' : pill}`}
       >
+        {/* Subtask progress: the done share of the pill is lighter */}
+        {showFill && (
+          <span aria-hidden className={`absolute inset-y-0 left-0 -z-10 bg-white/25 transition-[width] duration-300 ${sub!.pct < 100 ? 'border-r border-white/70' : ''}`}
+            style={{ width: `${sub!.pct}%` }}/>
+        )}
         {isIP && <InProgressIcon className="w-3 h-3"/>}
         {task.recurring && <Repeat className="w-2.5 h-2.5 shrink-0 opacity-70"/>}
         <PriorityDot priority={task.priority} onPill={!isSelected} className={isDone ? 'opacity-50' : ''}/>
         <span className={`truncate min-w-0 flex-1 ${isDone ? 'line-through' : ''}`}>{task.title}</span>
+        {sub && <SubtaskChip done={sub.done} total={sub.total} faded={isDone}/>}
         {byStatus && !isSelected && <ProjectChip task={task} faded={isDone}/>}
       </div>
       {ctx && <TaskContextMenu x={ctx.x} y={ctx.y} task={ctx.task} onClose={() => setCtx(null)}/>}
@@ -174,6 +203,11 @@ function WeekTaskCard({ task }: { task:Task }) {
         <div className={`w-2 h-2 rounded-full shrink-0 ${DOT[task.tagColor]||'bg-slate-400'}`}/>
         <PriorityDot priority={task.priority} size="xs"/>
         <p className={`text-[13px] sm:text-xs font-medium flex-1 truncate ${isDone?'line-through text-slate-400':isIP?'text-progress-800':'text-slate-700 dark:text-slate-200'}`}>{task.title}</p>
+        {task.subtasks && task.subtasks.length > 0 && (
+          <span title="Підзадачі" className={`shrink-0 text-[10px] font-bold tabular-nums ${task.subtasks.every(s=>s.done)?'text-emerald-600':'text-slate-400'}`}>
+            {task.subtasks.filter(s=>s.done).length}/{task.subtasks.length}
+          </span>
+        )}
         {task.recurring&&<Repeat className="w-2.5 h-2.5 text-slate-300 shrink-0"/>}
       </div>
       {ctx&&<TaskContextMenu x={ctx.x} y={ctx.y} task={ctx.task} onClose={()=>setCtx(null)}/>}
@@ -354,6 +388,9 @@ export function TimelineView({ day, onPrev, onNext }: { day: Date; onPrev: ()=>v
                 onClick={() => { setEditingTask(t); setTaskModalOpen(true); }}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer border-l-[3px] inline-flex items-center gap-1 ${t.status === 'in_progress' ? IP_TL : byStatus ? (isDoneTL(t) ? DONE_TL : PLANNED_TL) : (TL_COLORS[t.tagColor] || TL_COLORS.slate)}`}>
                 {t.status === 'in_progress' && <InProgressIcon className="w-3 h-3"/>}<PriorityDot priority={t.priority} size="xs"/>{t.title}
+                {t.subtasks && t.subtasks.length > 0 && (
+                  <span className="opacity-60 tabular-nums">· {t.subtasks.filter(s => s.done).length}/{t.subtasks.length}</span>
+                )}
               </div>
             ))}
           </div>
