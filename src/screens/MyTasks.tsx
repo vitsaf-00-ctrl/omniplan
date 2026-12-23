@@ -8,6 +8,7 @@ import { useAppStore } from '../store/useAppStore';
 import { TaskContextMenu } from '../components/TaskContextMenu';
 import { SyncIndicator } from '../components/SyncIndicator';
 import { QuickAddBar } from '../components/QuickAddBar';
+import { RecurringSeriesPanel } from '../components/RecurringSeriesPanel';
 import { format } from 'date-fns';
 import { uk } from 'date-fns/locale';
 
@@ -469,6 +470,7 @@ export function MyTasks() {
             );
           })}
 
+          <RecurringSeriesPanel/>
           <SomedaySection/>
           <ArchiveSection tasks={archiveTasks}/>
         </div>

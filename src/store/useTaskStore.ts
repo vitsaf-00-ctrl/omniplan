@@ -4,7 +4,8 @@ import type { TemporalState } from 'zundo';
 import { fsSetTask, fsDeleteTask, fsBatchSync } from '../lib/taskFirestore';
 import { useToastStore } from './useToastStore';
 import { useSyncStore } from './useSyncStore';
-import { nextInstanceDate, normalizeRecurringType, isSameDay } from '../utils/recurrence';
+import { nextInstanceDate, normalizeRecurringType, isSameDay, type RecurringType } from '../utils/recurrence';
+import { planStop, seriesIdOf } from '../utils/recurringSeries';
 
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 export type TagColor = 'blue' | 'indigo' | 'purple' | 'emerald' | 'amber' | 'rose' | 'slate';
@@ -118,34 +119,7 @@ function handleRecurringTransition(get: () => TaskStore, set: SetTasks, prev: Ta
   if (prev.status === newStatus) return;
 
   if (newStatus === 'done' && prev.recurring && !prev.someday) {
-    const parentId = prev.recurringParentId || prev.id;
-    const nextDate = nextInstanceDate(new Date(prev.date), normalizeRecurringType(prev.recurringType));
-    const existing = get().tasks.find(t =>
-      t.id !== prev.id && !t.someday && isSameDay(new Date(t.date), nextDate) &&
-      ((t.recurringParentId || t.id) === parentId || (t.title === prev.title && t.project === prev.project)),
-    );
-    if (existing) return; // already scheduled (e.g. older pre-generated copy)
-
-    const id = uid('rec_');
-    const next: Task = {
-      ...prev,
-      id,
-      date: nextDate,
-      status: 'todo',
-      someday: false,
-      createdAt: new Date(),
-      recurringParentId: parentId,
-      recurringNextId: undefined,
-      order: undefined,
-      subtasks: prev.subtasks?.length
-        ? prev.subtasks.map(st => ({ id: uid('sub_'), title: st.title, done: false }))
-        : undefined,
-    };
-    set(s => ({
-      tasks: [...s.tasks.map(t => t.id === prev.id ? { ...t, recurringNextId: id } : t), next],
-    }));
-    syncTask(get, id);
-    syncTask(get, prev.id);
+    spawnNextInstance(get, set, prev);
     return;
   }
 
@@ -161,6 +135,39 @@ function handleRecurringTransition(get: () => TaskStore, set: SetTasks, prev: Ta
     if (untouched && userId && next) syncDelete(userId, next.id);
     syncTask(get, prev.id);
   }
+}
+
+/** Creates the copy that follows `prev` (a completed recurring task). Returns null if one already exists that day. */
+function spawnNextInstance(get: () => TaskStore, set: SetTasks, prev: Task): Task | null {
+  const parentId = prev.recurringParentId || prev.id;
+  const nextDate = nextInstanceDate(new Date(prev.date), normalizeRecurringType(prev.recurringType));
+  const existing = get().tasks.find(t =>
+    t.id !== prev.id && !t.someday && isSameDay(new Date(t.date), nextDate) &&
+    ((t.recurringParentId || t.id) === parentId || (t.title === prev.title && t.project === prev.project)),
+  );
+  if (existing) return null; // already scheduled (e.g. older pre-generated copy)
+
+  const id = uid('rec_');
+  const next: Task = {
+    ...prev,
+    id,
+    date: nextDate,
+    status: 'todo',
+    someday: false,
+    createdAt: new Date(),
+    recurringParentId: parentId,
+    recurringNextId: undefined,
+    order: undefined,
+    subtasks: prev.subtasks?.length
+      ? prev.subtasks.map(st => ({ id: uid('sub_'), title: st.title, done: false }))
+      : undefined,
+  };
+  set(s => ({
+    tasks: [...s.tasks.map(t => t.id === prev.id ? { ...t, recurringNextId: id } : t), next],
+  }));
+  syncTask(get, id);
+  syncTask(get, prev.id);
+  return next;
 }
 
 interface TaskStore {
@@ -195,6 +202,11 @@ interface TaskStore {
   updateSubtask: (taskId: string, subId: string, updates: Partial<SubTask>) => void;
 
   duplicateTask: (id: string) => string;
+
+  /** Stop a recurring series: open copies after today are deleted (except keepId), completed history stays. */
+  stopSeries: (seriesId: string, opts?: { keepId?: string; removeId?: string }) => { deleted: number; done: number };
+  /** Make a stopped series repeat again; returns the date of the next copy. */
+  resumeSeries: (seriesId: string, type: RecurringType) => Date | null;
 
   getTaskById: (id: string) => Task | undefined;
   getTasksForDay: (date: Date) => Task[];
@@ -238,6 +250,38 @@ export const useTaskStore = create<TaskStore>()(
       // Recurrence settings may have changed in the same update (TaskModal save).
       handleRecurringTransition(get, set, { ...prev, ...updates, status: prev.status }, updates.status);
     }
+  },
+
+  stopSeries: (seriesId, opts = {}) => {
+    const series = get().tasks.filter(t => seriesIdOf(t) === seriesId);
+    const { deleteIds, stopIds } = planStop(series, new Date(), opts.keepId);
+    const del = new Set(deleteIds);
+    if (opts.removeId) del.add(opts.removeId);
+    const stop = new Set(stopIds.filter(id => !del.has(id)));
+    set(s => ({
+      tasks: s.tasks
+        .filter(t => !del.has(t.id))
+        .map(t => stop.has(t.id) ? { ...t, recurring: false, recurringNextId: undefined } : t),
+    }));
+    const { userId } = get();
+    if (userId) del.forEach(id => syncDelete(userId, id));
+    stop.forEach(id => syncTask(get, id));
+    return { deleted: del.size, done: series.filter(t => t.status === 'done' && !del.has(t.id)).length };
+  },
+
+  resumeSeries: (seriesId, type) => {
+    const series = get().tasks
+      .filter(t => seriesIdOf(t) === seriesId)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const latest = series[series.length - 1];
+    if (!latest) return null;
+    const resumed: Task = { ...latest, recurring: true, recurringType: type };
+    set(s => ({ tasks: s.tasks.map(t => t.id === latest.id ? resumed : t) }));
+    syncTask(get, latest.id);
+    if (latest.someday) return null;
+    if (latest.status !== 'done') return new Date(latest.date);
+    const next = spawnNextInstance(get, set, resumed);
+    return next ? next.date : null;
   },
 
   deleteTask: (id) => {

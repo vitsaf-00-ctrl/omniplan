@@ -73,7 +73,11 @@ moves to `done` (via `moveTask` or `updateTask`), `handleRecurringTransition` cr
 (`recurringParentId` = series root id) and stores its id in the completed task's `recurringNextId`. No copy is
 created if one already exists that day (same series, or same title+project for legacy data). Moving the task back
 out of `done` deletes the spawned copy if it is still untouched. "Stop repeating" turns `recurring` off for the
-whole series and deletes future not-done copies. Do not reintroduce bulk pre-generation — it caused duplicates.
+whole series and deletes future not-done copies (completed copies stay as history for reports).
+Do not reintroduce bulk pre-generation — it caused duplicates. Series helpers live in `src/utils/recurringSeries.ts`
+(`buildSeries`, `findSeries`, `planStop` — tested); the store exposes `stopSeries` / `resumeSeries`. They are used by
+TaskModal (stop / resume panel; switching repetition off on a live series asks first) and by the
+"Повторювані" section in Мої завдання (`RecurringSeriesPanel`).
 
 **Projects:** `PROJECTS` in `useTaskStore` is only a seed list. For pickers/filters always read
 `useTaskStore(s => s.projects)` (live, from Firestore).

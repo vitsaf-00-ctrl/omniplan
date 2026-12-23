@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Repeat, Trash2, Bell, ExternalLink, Plus, Check, Calendar } from 'lucide-react';
+import { X, Repeat, Trash2, Bell, ExternalLink, Plus, Check, Calendar, Pause, Play } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useTaskStore, getProjectColor, TaskStatus, SubTask, Priority } from '../store/useTaskStore';
 import { useToastStore } from '../store/useToastStore';
 import { format } from 'date-fns';
+import { uk } from 'date-fns/locale';
+import { findSeries, planStop, seriesIdOf } from '../utils/recurringSeries';
 
 export function TaskModal() {
   const { isTaskModalOpen, setTaskModalOpen, editingTask, setEditingTask, selectedDate } = useAppStore();
-  const { tasks, projects, addTask, updateTask, deleteTask, addSubtask, toggleSubtask, deleteSubtask } = useTaskStore();
+  const { tasks, projects, addTask, updateTask, deleteTask, addSubtask, toggleSubtask, deleteSubtask, stopSeries, resumeSeries } = useTaskStore();
   const addToast = useToastStore(s => s.addToast);
   const defaultProject = projects[0]?.name || '';
 
@@ -26,6 +28,7 @@ export function TaskModal() {
   const [newSubtask, setNewSubtask] = useState('');
   const [localSubtasks, setLocalSubtasks] = useState<SubTask[]>([]);
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
+  const [stopAsk, setStopAsk] = useState(false);
 
   useEffect(() => {
     if (!isTaskModalOpen) return;
@@ -45,6 +48,7 @@ export function TaskModal() {
     }
     setNewSubtask('');
     setShowUnsavedWarning(false);
+    setStopAsk(false);
   }, [isTaskModalOpen, editingTask, selectedDate]);
 
   const stateRef = useRef({ title, notes, project, status, date, someday, recurring, notifyAtTime, priority, taskTime, localSubtasks, editingTask, isTaskModalOpen });
@@ -89,9 +93,7 @@ export function TaskModal() {
 
   const close = () => { setShowUnsavedWarning(false); setTaskModalOpen(false); setEditingTask(null); };
 
-  const submit = () => {
-    if (!title.trim()) return;
-    const data = {
+  const formData = () => ({
       title:title.trim(), project, status,
       date: new Date(date+'T00:00:00'),
       tagColor: projects.find(p=>p.name===project)?.color || getProjectColor(project),
@@ -99,10 +101,26 @@ export function TaskModal() {
       notifyAtTime: notifyAtTime || undefined,
       googleCalendarSync:gcal,
       priority: priority || undefined, time: taskTime || undefined,
-    };
+  });
+
+  const submit = () => {
+    if (!title.trim()) return;
+    const data = formData();
     if (editingTask) {
       updateTask(editingTask.id, data);
-      addToast({ type: 'success', message: 'Зміни збережено' });
+      if (recurring && !seriesActive) {
+        // Turning repetition on (or back on) — the series' newest copy carries it forward.
+        const next = resumeSeries(seriesIdOf(editingTask), recurringType);
+        const created = next && format(next, 'yyyy-MM-dd') !== format(data.date, 'yyyy-MM-dd');
+        addToast({ type: 'success', message: `Повторення увімкнено${created ? ` · наступна копія: ${format(next, 'EEE, d MMM', { locale: uk })}` : ''}` });
+      } else {
+        if (recurring && series) {
+          // A new frequency applies to the whole series, not only this copy.
+          series.tasks.filter(t => t.recurring && t.id !== editingTask.id && t.recurringType !== recurringType)
+            .forEach(t => updateTask(t.id, { recurringType }));
+        }
+        addToast({ type: 'success', message: 'Зміни збережено' });
+      }
     } else {
       addTask({ ...data, subtasks: localSubtasks.length > 0 ? localSubtasks : undefined });
       addToast({ type: 'success', message: `Задачу «${data.title}» додано` });
@@ -130,27 +148,29 @@ export function TaskModal() {
     setLocalSubtasks(prev => prev.map(st => st.id === id ? { ...st, done: !st.done } : st));
   const deleteLocalSubtask = (id: string) =>
     setLocalSubtasks(prev => prev.filter(st => st.id !== id));
-  const stopRecurring = () => {
-    if (!editingTask) return;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const { tasks, updateTask, deleteTask } = useTaskStore.getState();
+  const liveTask = editingTask ? tasks.find(t => t.id === editingTask.id) || null : null;
+  const series = editingTask ? findSeries(tasks, liveTask ?? editingTask) : undefined;
+  const seriesActive = !!series?.active;
+  const futureCopies = series && editingTask ? planStop(series.tasks, new Date(), editingTask.id).deleteIds.length : 0;
+  const thisIsOpen = !!liveTask && liveTask.status !== 'done';
+  const fmtDay = (d: Date) => format(d, 'EEE, d MMM', { locale: uk });
 
-    const parentId = editingTask.recurringParentId || editingTask.id;
-    const series = tasks.filter(t => (t.recurringParentId || t.id) === parentId);
-
-    // Future, not-yet-done copies go away; everything else in the series stops
-    // repeating, so completing any remaining copy can't restart the chain.
-    series.forEach(t => {
-      const d = new Date(t.date);
-      d.setHours(0, 0, 0, 0);
-      if (t.id !== editingTask.id && d > today && t.status !== 'done') deleteTask(t.id);
-      else if (t.recurring || t.recurringNextId) updateTask(t.id, { recurring: false, recurringNextId: undefined });
+  const stopFromModal = (removeThis: boolean) => {
+    if (!editingTask || !series) return;
+    const r = stopSeries(series.id, removeThis ? { removeId: editingTask.id } : { keepId: editingTask.id });
+    if (!removeThis && title.trim()) updateTask(editingTask.id, { ...formData(), recurring: false });
+    addToast({
+      type: 'success',
+      message: `Повторення зупинено · виконані (${r.done}) лишились в історії${r.deleted ? ` · прибрано: ${r.deleted}` : ''}`,
     });
     close();
   };
 
-  const liveTask = editingTask ? tasks.find(t => t.id === editingTask.id) || null : null;
+  const toggleRecurring = () => {
+    // Switching off a live series is a decision about its future copies — ask first.
+    if (recurring && seriesActive) { setStopAsk(true); return; }
+    setRecurring(!recurring);
+  };
   const subtasks = editingTask ? (liveTask?.subtasks || []) : localSubtasks;
   const subtasksDone = subtasks.filter(s => s.done).length;
 
@@ -248,7 +268,7 @@ export function TaskModal() {
 
           {/* Recurring */}
           <div>
-            <div onClick={()=>setRecurring(!recurring)}
+            <div onClick={toggleRecurring}
               className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-all ${recurring?'border-indigo-400 bg-indigo-50 dark:bg-indigo-900/20':'border-slate-200 dark:border-slate-600 hover:border-slate-300'}`}>
               <Repeat className={`w-4 h-4 ${recurring?'text-indigo-500':'text-slate-400'}`}/>
               <p className={`text-xs font-bold flex-1 ${recurring?'text-indigo-700 dark:text-indigo-400':'text-slate-500'}`}>
@@ -266,12 +286,59 @@ export function TaskModal() {
                 ))}
               </div>
             )}
-            {editingTask && (editingTask as any).recurringParentId || (editingTask && editingTask.recurring) ? (
-              <button type="button" onClick={stopRecurring}
-                className="w-full mt-2 py-2 rounded-xl text-xs font-black text-rose-600 border border-rose-200 bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/20 dark:border-rose-800 transition-all flex items-center justify-center gap-2">
-                <span>⛔</span> Зупинити повторення (видалити майбутні)
-              </button>
-            ) : null}
+
+            {/* Series status + stop / resume */}
+            {series && !stopAsk && (
+              <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                  {seriesActive ? 'Серія повторюється' : 'Повторення зупинено'}
+                  {' · з '}{format(series.firstDate, 'd MMM yyyy', { locale: uk })}
+                  {' · виконано '}<b className="text-slate-700 dark:text-slate-200">{series.doneCount}</b>
+                  {seriesActive && series.upcoming && <> · найближча: <b className="text-slate-700 dark:text-slate-200">{fmtDay(new Date(series.upcoming.date))}</b></>}
+                  {!seriesActive && ' · історія збережена'}
+                </p>
+                {seriesActive ? (
+                  <button type="button" onClick={() => setStopAsk(true)}
+                    className="w-full py-2 rounded-lg text-xs font-bold text-rose-600 border border-rose-200 bg-white hover:bg-rose-50 dark:bg-rose-900/10 dark:border-rose-800 transition-all flex items-center justify-center gap-1.5">
+                    <Pause className="w-3.5 h-3.5"/> Зупинити повторення
+                  </button>
+                ) : !recurring ? (
+                  <button type="button" onClick={() => setRecurring(true)}
+                    className="w-full py-2 rounded-lg text-xs font-bold text-indigo-600 border border-indigo-200 bg-white hover:bg-indigo-50 dark:bg-indigo-900/10 dark:border-indigo-800 transition-all flex items-center justify-center gap-1.5">
+                    <Play className="w-3.5 h-3.5"/> Відновити повторення
+                  </button>
+                ) : (
+                  <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">Оберіть частоту й натисніть «Зберегти» — наступна копія з’явиться після сьогодні.</p>
+                )}
+              </div>
+            )}
+
+            {series && stopAsk && (
+              <div className="mt-2 p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 space-y-2">
+                <p className="text-xs font-bold text-rose-700 dark:text-rose-300">Зупинити повторення?</p>
+                <ul className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5 list-disc pl-4">
+                  <li>Виконані задачі ({series.doneCount}) лишаться в історії та звітах.</li>
+                  <li>{futureCopies ? `Майбутні невиконані копії (${futureCopies}) буде видалено.` : 'Майбутніх копій немає.'}</li>
+                  <li>Нові копії більше не створюватимуться. Відновити можна будь-коли.</li>
+                </ul>
+                <div className="flex flex-col sm:flex-row gap-1.5">
+                  <button type="button" onClick={() => stopFromModal(false)}
+                    className="flex-1 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white">
+                    {thisIsOpen ? 'Зупинити, цю задачу залишити' : 'Зупинити'}
+                  </button>
+                  {thisIsOpen && (
+                    <button type="button" onClick={() => stopFromModal(true)}
+                      className="flex-1 py-2 rounded-lg text-xs font-bold text-rose-700 border border-rose-300 bg-white hover:bg-rose-100 dark:bg-transparent dark:text-rose-300">
+                      Зупинити і прибрати цю задачу
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setStopAsk(false)}
+                    className="sm:w-auto px-3 py-2 rounded-lg text-xs font-bold text-slate-500 hover:bg-white dark:hover:bg-slate-800">
+                    Скасувати
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Subtasks */}
