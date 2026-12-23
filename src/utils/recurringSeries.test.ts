@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '../store/useTaskStore';
-import { buildSeries, findSeries, planStop } from './recurringSeries';
+import { buildSeries, findSeries, planStop, projectOccurrences, projectionKey } from './recurringSeries';
 
 const NOW = new Date(2026, 11, 23, 10, 0); // Wed 23 Dec 2026
 const d = (day: number, m = 12) => new Date(2026, m - 1, day);
@@ -58,5 +58,38 @@ describe('planStop', () => {
   it('done copies in the future are kept', () => {
     const s = [...series.slice(0, 4), { ...series[4], status: 'done' as const }];
     expect(planStop(s, NOW).deleteIds).toEqual([]);
+  });
+});
+
+describe('projectOccurrences', () => {
+  const keys = (m: Map<string, unknown[]>) => [...m.keys()];
+  const k = (day: number, m = 12, y = 2026) => projectionKey(new Date(y, m - 1, day));
+
+  it('weekdays series from a future copy: Mon–Fri only, after that copy', () => {
+    const t = task({ id: 's', date: new Date(2027, 0, 1), recurring: true, recurringType: 'weekdays' }); // Fri 1 Jan
+    const m = projectOccurrences([t], new Date(2027, 0, 1), new Date(2027, 0, 10), NOW);
+    expect(keys(m)).toEqual([k(4, 1, 2027), k(5, 1, 2027), k(6, 1, 2027), k(7, 1, 2027), k(8, 1, 2027)]);
+    expect(m.get(k(4, 1, 2027))![0].source.id).toBe('s');
+  });
+
+  it('continues from the newest open copy, starts after today, skips days with real copies', () => {
+    const m = projectOccurrences(series, d(20), d(31), NOW);
+    // c3 (today) and c4 (26th) are open; c4 is the newest → projections from the 27th
+    expect(keys(m)).toEqual([k(27), k(28), k(29), k(30), k(31)]);
+  });
+
+  it('an overdue copy projects from tomorrow, not into the past', () => {
+    const t = task({ id: 'o', date: d(15), recurring: true, recurringType: 'weekly' }); // Tue 15 Dec
+    const m = projectOccurrences([t], d(1), d(31), NOW);
+    expect(keys(m)).toEqual([k(29)]);
+  });
+
+  it('stopped, done-only and someday series are not projected', () => {
+    const list = [
+      task({ id: 'a', recurring: false, recurringType: 'daily' }),
+      task({ id: 'b', status: 'done', recurring: true, recurringType: 'daily' }),
+      task({ id: 'c', someday: true, recurring: true, recurringType: 'daily' }),
+    ];
+    expect(projectOccurrences(list, d(20), d(31), NOW).size).toBe(0);
   });
 });

@@ -78,6 +78,8 @@ Do not reintroduce bulk pre-generation — it caused duplicates. Series helpers 
 (`buildSeries`, `findSeries`, `planStop` — tested); the store exposes `stopSeries` / `resumeSeries`. They are used by
 TaskModal (stop / resume panel; switching repetition off on a live series asks first) and by the
 "Повторювані" section in Мої завдання (`RecurringSeriesPanel`).
+The calendar (month / week / day) shows future copies of active series as dashed "projected" pills computed by
+`projectOccurrences` — display only, nothing is written; clicking one opens the series' current open copy.
 
 **Projects:** `PROJECTS` in `useTaskStore` is only a seed list. For pickers/filters always read
 `useTaskStore(s => s.projects)` (live, from Firestore).

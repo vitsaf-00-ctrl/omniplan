@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
 import { InProgressIcon } from '../components/InProgressIcon';
 import { PriorityDot } from '../components/PriorityDot';
+import { projectOccurrences, projectionKey, type ProjectedOccurrence } from '../utils/recurringSeries';
 import { ChevronLeft, ChevronRight, Upload, Plus, Repeat, CheckCircle2, Circle, ListChecks } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
 
@@ -92,6 +93,58 @@ function SubtaskChip({ done, total, faded }: { done: number; total: number; fade
       className={`shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-[9px] font-bold leading-[14px] tabular-nums ${cls}`}>
       <ListChecks className="w-2.5 h-2.5"/>{done}/{total}
     </span>
+  );
+}
+
+const PROJECTED_HINT = 'Повторення: копія з’явиться, коли виконаєте попередню. Клік — відкрити серію.';
+
+/** Projected (not yet created) copies of active recurring series for the given range. */
+function useProjections(start: Date, end: Date): Map<string, ProjectedOccurrence[]> {
+  const tasks = useTaskStore(s => s.tasks);
+  const filter = useTaskStore(s => s.activeProjectFilter);
+  const s0 = start.getTime(), e0 = end.getTime();
+  return useMemo(() => {
+    const m = projectOccurrences(tasks, new Date(s0), new Date(e0));
+    if (filter) for (const [k, list] of m) {
+      const kept = list.filter(p => p.source.project === filter);
+      if (kept.length) m.set(k, kept); else m.delete(k);
+    }
+    return m;
+  }, [tasks, filter, s0, e0]);
+}
+
+function useOpenSeries() {
+  const { setTaskModalOpen, setEditingTask } = useAppStore();
+  return (p: ProjectedOccurrence) => { setEditingTask(p.source); setTaskModalOpen(true); };
+}
+
+/** Month cell: dashed "ghost" pill for a projected copy. */
+function ProjectedPill({ p }: { p: ProjectedOccurrence }) {
+  const open = useOpenSeries();
+  return (
+    <>
+      <div onClick={e => { e.stopPropagation(); open(p); }} title={`${p.source.title} — ${PROJECTED_HINT}`}
+        className="sm:hidden w-2.5 h-2.5 rounded-full shrink-0 border border-dashed border-slate-400 cursor-pointer"/>
+      <div onClick={e => { e.stopPropagation(); open(p); }} title={PROJECTED_HINT}
+        className="hidden sm:flex px-1.5 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer select-none items-center gap-1 min-w-0 border border-dashed border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400 hover:bg-white/70 dark:hover:bg-slate-800/60">
+        <Repeat className="w-2.5 h-2.5 shrink-0 opacity-70"/>
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${COLOR_DOT[p.source.tagColor] || COLOR_DOT.slate}`}/>
+        <span className="truncate min-w-0 flex-1">{p.source.title}</span>
+      </div>
+    </>
+  );
+}
+
+/** Week / day lists: dashed row for a projected copy. */
+function ProjectedRow({ p }: { p: ProjectedOccurrence }) {
+  const open = useOpenSeries();
+  return (
+    <div onClick={e => { e.stopPropagation(); open(p); }} title={PROJECTED_HINT}
+      className="flex items-center gap-2 py-1.5 px-1 my-0.5 rounded-md border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50">
+      <Repeat className="w-3.5 h-3.5 shrink-0"/>
+      <span className={`w-2 h-2 rounded-full shrink-0 ${COLOR_DOT[p.source.tagColor] || COLOR_DOT.slate}`}/>
+      <span className="text-[13px] sm:text-xs font-medium flex-1 truncate">{p.source.title}</span>
+    </div>
   );
 }
 
@@ -221,6 +274,7 @@ function DayView({ day, onPrev, onNext }: { day:Date; onPrev:()=>void; onNext:()
   const { setTaskModalOpen, setEditingTask, setSelectedDate } = useAppStore();
   const tasks = getTasksForDay(day);
   const isToday = isSameDay(day, TODAY);
+  const projected = useProjections(day, day).get(projectionKey(day)) ?? [];
 
   const selectDay = (d: Date) => { setSelectedDate(d); setEditingTask(null); setTaskModalOpen(true); };
 
@@ -264,6 +318,7 @@ function DayView({ day, onPrev, onNext }: { day:Date; onPrev:()=>void; onNext:()
             )}
           </div>
         ))}
+        {projected.map(p => <ProjectedRow key={p.source.id} p={p}/>)}
         <button onClick={()=>selectDay(day)}
           className="w-full p-3 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-700 text-slate-400 hover:border-indigo-400 hover:text-indigo-600 transition-all text-sm font-semibold flex items-center justify-center gap-2">
           <Plus className="w-4 h-4"/> Додати задачу
@@ -510,6 +565,11 @@ export function CalendarView() {
   const weekDays = Array.from({length:7}).map((_,i)=>addDays(weekStart,i));
   const monthDays = eachDayOfInterval({start:startOfWeek(startOfMonth(currentDate),{weekStartsOn:1}),end:endOfWeek(endOfMonth(currentDate),{weekStartsOn:1})});
 
+  const rangeStart = viewMode === 'week' ? weekDays[0] : monthDays[0];
+  const rangeEnd = viewMode === 'week' ? weekDays[6] : monthDays[monthDays.length - 1];
+  const projections = useProjections(rangeStart, rangeEnd);
+  const projectedFor = (day: Date) => projections.get(projectionKey(day)) ?? [];
+
   const weekRowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (viewMode === 'month') { setTimeout(() => weekRowRef.current?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }), 100); }
@@ -721,7 +781,8 @@ export function CalendarView() {
                       </div>
                       <div className="px-2 pb-2">
                         {dayTasks.map(t => <WeekTaskCard key={t.id} task={t}/>)}
-                        {dayTasks.length === 0 && <p className="px-2 pb-1 text-xs text-slate-300 dark:text-slate-600">Немає задач</p>}
+                        {projectedFor(day).map(p => <ProjectedRow key={p.source.id} p={p}/>)}
+                        {dayTasks.length === 0 && projectedFor(day).length === 0 && <p className="px-2 pb-1 text-xs text-slate-300 dark:text-slate-600">Немає задач</p>}
                       </div>
                     </div>
                   );
@@ -761,6 +822,9 @@ export function CalendarView() {
                             </div>
                           )}
                         </Droppable>
+                        {projectedFor(day).length > 0 && (
+                          <div className="px-2 pb-2">{projectedFor(day).map(p => <ProjectedRow key={p.source.id} p={p}/>)}</div>
+                        )}
                       </div>
                     );
                   })}
@@ -834,6 +898,7 @@ export function CalendarView() {
                           onSelect={(x,y,yBottom)=>setSelectedCal(prev => prev?.taskId===t.id ? null : {taskId:t.id, task:t, x, y, yBottom})}/>
                       </div>
                     ))}
+                    {projectedFor(day).map(p => <ProjectedPill key={p.source.id} p={p}/>)}
                   </div>
                 </div>
               );
