@@ -551,15 +551,13 @@ export function CalendarView() {
   const [dayDate, setDayDate] = useState(TODAY);
   const [importOpen, setImportOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
-  const [weekOrder, setWeekOrder] = useState<Record<number, string[]>>({});
-  const [monthDayOrder, setMonthDayOrder] = useState<Record<number, string[]>>({});
   const [dragOverInfo, setDragOverInfo] = useState<{dayTs: number; taskId: string} | null>(null);
   const [selectedCal, setSelectedCal] = useState<{taskId: string; task: Task; x: number; y: number; yBottom: number} | null>(null);
 
   const { getTasksForDay, moveTask, activeProjectFilter } = useTaskStore();
   const { setTaskModalOpen, setEditingTask, setSelectedDate, clipboardTaskId, clipboardMode, clearClipboard } = useAppStore();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const { moveTaskToDate: storeMove, copyTaskToDate: storeCopy } = useTaskStore();
+  const { moveTaskToDate: storeMove, copyTaskToDate: storeCopy, reorderDay } = useTaskStore();
 
   const weekStart = startOfWeek(currentDate,{weekStartsOn:1});
   const weekDays = Array.from({length:7}).map((_,i)=>addDays(weekStart,i));
@@ -576,16 +574,8 @@ export function CalendarView() {
   }, [viewMode, currentDate]);
   useEffect(() => { setSelectedCal(null); }, [viewMode]);
 
-  const getMonthDayTasks = (day: Date): Task[] => {
-    const base = getTasksForDay(day);
-    const order = monthDayOrder[day.getTime()];
-    if (!order || order.length === 0) return base;
-    const map = new Map(base.map(t => [t.id, t]));
-    const ordered = order.map(id => map.get(id)).filter(Boolean) as Task[];
-    const inOrder = new Set(order);
-    base.forEach(t => { if (!inOrder.has(t.id)) ordered.push(t); });
-    return ordered;
-  };
+  // Manual order within a day is stored on the tasks (`order`), so it survives reloads.
+  const getMonthDayTasks = (day: Date): Task[] => getTasksForDay(day);
 
   const handleMonthTaskDrop = (e: React.DragEvent, targetDay: Date, targetTaskId: string) => {
     e.preventDefault();
@@ -602,16 +592,13 @@ export function CalendarView() {
       const next = [...ids];
       next.splice(srcIdx, 1);
       next.splice(dstIdx, 0, draggedId);
-      setMonthDayOrder(prev => ({ ...prev, [targetTs]: next }));
+      reorderDay(targetDay, next);
     } else {
       storeMove(draggedId, targetDay);
-      setMonthDayOrder(prev => {
-        const srcOrder = (prev[srcDayTs] || getTasksForDay(new Date(srcDayTs)).map(t => t.id)).filter(id => id !== draggedId);
-        const dstOrder = (prev[targetTs] ? prev[targetTs].filter(id => id !== draggedId) : getTasksForDay(targetDay).map(t => t.id).filter(id => id !== draggedId));
-        const dstIdx = dstOrder.indexOf(targetTaskId);
-        dstOrder.splice(dstIdx >= 0 ? dstIdx : dstOrder.length, 0, draggedId);
-        return { ...prev, [srcDayTs]: srcOrder, [targetTs]: dstOrder };
-      });
+      const dstOrder = getTasksForDay(targetDay).map(t => t.id).filter(id => id !== draggedId);
+      const dstIdx = dstOrder.indexOf(targetTaskId);
+      dstOrder.splice(dstIdx >= 0 ? dstIdx : dstOrder.length, 0, draggedId);
+      reorderDay(targetDay, dstOrder);
     }
     setDragOverInfo(null);
   };
@@ -732,16 +719,7 @@ export function CalendarView() {
       ) : viewMode==='week' ? (
         // WEEK — horizontal scroll on mobile, 120px min per column, DnD for reordering
         (() => {
-          const getWeekColTasks = (day: Date): Task[] => {
-            const base = getTasksForDay(day);
-            const order = weekOrder[day.getTime()];
-            if (!order) return base;
-            const map = new Map(base.map(t => [t.id, t]));
-            const ordered = order.map(id => map.get(id)).filter(Boolean) as Task[];
-            const inOrder = new Set(order);
-            base.forEach(t => { if (!inOrder.has(t.id)) ordered.push(t); });
-            return ordered;
-          };
+          const getWeekColTasks = (day: Date): Task[] => getTasksForDay(day);
           const onWeekDragEnd = (result: DropResult) => {
             if (!result.destination) return;
             const srcTs = Number(result.source.droppableId);
@@ -749,18 +727,15 @@ export function CalendarView() {
             if (srcTs === dstTs && result.source.index === result.destination.index) return;
             if (srcTs !== dstTs) {
               storeMove(result.draggableId, new Date(dstTs));
-              setWeekOrder(prev => {
-                const srcOrder = (prev[srcTs] || getWeekColTasks(new Date(srcTs)).map(t => t.id)).filter(id => id !== result.draggableId);
-                const dstOrder = [...(prev[dstTs] || getWeekColTasks(new Date(dstTs)).map(t => t.id)).filter(id => id !== result.draggableId)];
-                dstOrder.splice(result.destination!.index, 0, result.draggableId);
-                return { ...prev, [srcTs]: srcOrder, [dstTs]: dstOrder };
-              });
+              const dstOrder = getWeekColTasks(new Date(dstTs)).map(t => t.id).filter(id => id !== result.draggableId);
+              dstOrder.splice(result.destination.index, 0, result.draggableId);
+              reorderDay(new Date(dstTs), dstOrder);
             } else {
               const current = getWeekColTasks(new Date(srcTs)).map(t => t.id);
               const next = [...current];
               const [removed] = next.splice(result.source.index, 1);
               next.splice(result.destination.index, 0, removed);
-              setWeekOrder(prev => ({ ...prev, [srcTs]: next }));
+              reorderDay(new Date(srcTs), next);
             }
           };
           return (

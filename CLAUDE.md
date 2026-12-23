@@ -87,6 +87,10 @@ The calendar (month / week / day) shows future copies of active series as dashed
 **Firestore serialization:** add every new `Task` field to both `taskToDoc()` and `docToTask()` — a field missing
 from either is silently lost. The MCP server has its own copy (`server/mcp/serialize.ts`) — update it too.
 
+**Manual order within a day:** drag & drop in Calendar (month/week), Мої завдання and Мій день saves `order` on the
+tasks via `reorderDay(day, ids)` (hidden/filtered tasks keep their slots); `getTasksForDay` sorts with `byDayOrder`.
+Moving a task to another day clears its `order` (it joins the end) unless it is placed explicitly.
+
 **Clipboard:** `useAppStore` tracks `clipboardTaskId` + `clipboardMode` (copy/cut).
 
 **Context menu:** `TaskContextMenu` reads the selected task from the store, not props.

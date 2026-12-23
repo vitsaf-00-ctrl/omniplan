@@ -3,7 +3,7 @@ import { PriorityDot } from '../components/PriorityDot';
 import { InProgressIcon } from '../components/InProgressIcon';
 import { CheckCircle2, Circle, Repeat, Plus, Search, ChevronDown, Sparkles, GripVertical, Archive } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
-import { useTaskStore, Task, TaskStatus, Priority } from '../store/useTaskStore';
+import { useTaskStore, byDayOrder, Task, TaskStatus, Priority } from '../store/useTaskStore';
 import { useAppStore } from '../store/useAppStore';
 import { TaskContextMenu } from '../components/TaskContextMenu';
 import { SyncIndicator } from '../components/SyncIndicator';
@@ -229,7 +229,7 @@ function ArchiveSection({ tasks }: { tasks: Task[] }) {
 }
 
 export function MyTasks() {
-  const { tasks, activeProjectFilter, moveTaskToDate, projects } = useTaskStore();
+  const { tasks, activeProjectFilter, moveTaskToDate, reorderDay, projects } = useTaskStore();
   const { setTaskModalOpen, setEditingTask } = useAppStore();
   const [statusFilter, setStatusFilter] = useState<TaskStatus|'all'>('all');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -237,8 +237,6 @@ export function MyTasks() {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ctx, setCtx] = useState<Ctx | null>(null);
-  // Maps dateKey (yyyy-MM-dd) → ordered task IDs (from DnD)
-  const [groupOrder, setGroupOrder] = useState<Record<string, string[]>>({});
 
   const filtered = useMemo(() => tasks.filter(t => {
     if (t.someday) return false;
@@ -262,9 +260,13 @@ export function MyTasks() {
 
   const { grouped, groupKeys } = useMemo(() => {
     const s = [...filtered].sort((a, b) => {
+      const byDate = new Date(a.date).setHours(0,0,0,0) - new Date(b.date).setHours(0,0,0,0);
+      if (byDate) return byDate;
+      // Manual order (drag & drop, saved on the task) wins; otherwise in progress first.
+      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
       const o: Record<TaskStatus,number> = {in_progress:0,todo:1,done:2};
       if (o[a.status] !== o[b.status]) return o[a.status] - o[b.status];
-      return new Date(a.date).getTime() - new Date(b.date).getTime();
+      return byDayOrder(a, b);
     });
     const g: Record<string, Task[]> = {};
     s.forEach(t => {
@@ -276,17 +278,7 @@ export function MyTasks() {
 
   const totalDone = archiveTasks.length;
 
-  const getDisplayTasks = (dateKey: string): Task[] => {
-    const base = grouped[dateKey] || [];
-    const order = groupOrder[dateKey];
-    if (!order) return base;
-    const baseMap = new Map(base.map(t => [t.id, t]));
-    const ordered = order.map(id => baseMap.get(id)).filter(Boolean) as Task[];
-    // append any new tasks not in order
-    const inOrder = new Set(order);
-    base.forEach(t => { if (!inOrder.has(t.id)) ordered.push(t); });
-    return ordered;
-  };
+  const getDisplayTasks = (dateKey: string): Task[] => grouped[dateKey] || [];
 
   const onDragEnd = (result: DropResult) => {
     if (!result.destination) return;
@@ -300,7 +292,7 @@ export function MyTasks() {
       const currentDst = getDisplayTasks(dstKey).map(t => t.id);
       const next = [...currentDst];
       next.splice(destination.index, 0, draggableId);
-      setGroupOrder(prev => ({ ...prev, [dstKey]: next }));
+      reorderDay(new Date(dstKey + 'T00:00:00'), next);
     } else {
       // Reorder within same day
       const dateKey = source.droppableId;
@@ -308,7 +300,7 @@ export function MyTasks() {
       const next = [...current];
       const [removed] = next.splice(source.index, 1);
       next.splice(destination.index, 0, removed);
-      setGroupOrder(prev => ({ ...prev, [dateKey]: next }));
+      reorderDay(new Date(dateKey + 'T00:00:00'), next);
     }
   };
 

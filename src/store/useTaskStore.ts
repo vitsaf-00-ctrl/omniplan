@@ -110,6 +110,14 @@ function syncDelete(userId: string, taskId: string): void {
 
 type SetTasks = (fn: (s: TaskStore) => Partial<TaskStore>) => void;
 
+/** Order of tasks within a day: saved manual `order` first, then creation time. */
+export function byDayOrder(a: Task, b: Task): number {
+  if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+  if (a.order !== undefined) return -1;
+  if (b.order !== undefined) return 1;
+  return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+}
+
 /**
  * Recurring "next copy on completion": called after a task's status changed.
  * - not done → done on a recurring task: create exactly one next instance.
@@ -190,6 +198,11 @@ interface TaskStore {
   deleteTask: (id: string) => void;
   moveTask: (id: string, newStatus: TaskStatus) => void;
   moveTaskToDate: (id: string, newDate: Date) => void;
+  /**
+   * Save a manual order for one day. `orderedIds` are the day's visible tasks in their new order
+   * (a filtered subset is fine — hidden tasks keep their slots). Persists `order` to Firestore.
+   */
+  reorderDay: (day: Date, orderedIds: string[]) => void;
   copyTaskToDate: (id: string, newDate: Date) => void;
   importTasks: (tasks: Omit<Task,'id'|'createdAt'>[]) => void;
   addProject: (name: string) => void;
@@ -298,14 +311,37 @@ export const useTaskStore = create<TaskStore>()(
   },
 
   moveTaskToDate: (id, newDate) => {
-    set(s => ({ tasks: s.tasks.map(t => t.id===id ? {...t,date:newDate,someday:false} : t) }));
+    // A moved task joins the end of the new day until it is placed explicitly (reorderDay).
+    const prev = get().tasks.find(t => t.id===id);
+    const sameDay = prev && !prev.someday && isSameDay(new Date(prev.date), newDate);
+    set(s => ({ tasks: s.tasks.map(t => t.id===id ? {...t,date:newDate,someday:false,...(sameDay ? {} : {order:undefined})} : t) }));
     syncTask(get, id);
+  },
+
+  reorderDay: (day, orderedIds) => {
+    const full = get().tasks.filter(t => !t.someday && isSameDay(new Date(t.date), day)).sort(byDayOrder);
+    const fullIds = full.map(t => t.id);
+    const wanted = orderedIds.filter(id => fullIds.includes(id));
+    const slots = fullIds.map((id, i) => wanted.includes(id) ? i : -1).filter(i => i >= 0);
+    let result: string[];
+    if (slots.length === wanted.length) {
+      result = [...fullIds];
+      wanted.forEach((id, k) => { result[slots[k]] = id; });
+    } else {
+      result = [...wanted, ...fullIds.filter(id => !wanted.includes(id))];
+    }
+    const byId = new Map(full.map(t => [t.id, t]));
+    const changed = new Map<string, number>();
+    result.forEach((id, idx) => { if (byId.get(id)?.order !== idx) changed.set(id, idx); });
+    if (changed.size === 0) return;
+    set(s => ({ tasks: s.tasks.map(t => changed.has(t.id) ? { ...t, order: changed.get(t.id) } : t) }));
+    changed.forEach((_, id) => syncTask(get, id));
   },
 
   copyTaskToDate: (id, newDate) => {
     const task = get().tasks.find(t => t.id===id);
     if (!task) return;
-    const newTask: Task = { ...task, id:uid('task_'), date:newDate, status:'todo', someday:false, createdAt:new Date(), recurringNextId: undefined };
+    const newTask: Task = { ...task, id:uid('task_'), date:newDate, status:'todo', someday:false, createdAt:new Date(), recurringNextId: undefined, order: undefined };
     set(s => ({ tasks: [...s.tasks, newTask] }));
     syncTask(get, newTask.id);
   },
@@ -403,12 +439,7 @@ export const useTaskStore = create<TaskStore>()(
       if (!same) return false;
       if (activeProjectFilter && t.project!==activeProjectFilter) return false;
       return true;
-    }).sort((a, b) => {
-      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-      if (a.order !== undefined) return -1;
-      if (b.order !== undefined) return 1;
-      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-    });
+    }).sort(byDayOrder);
   },
 
   getFilteredTasks: () => {
